@@ -1,52 +1,77 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, when, count, sum, avg, max, min, round
+from pyspark.sql.functions import (
+    col, when, count, sum, avg, max, min, round
+)
+import gdown
+import os
 
 # 1. Spark Session
 spark = SparkSession.builder \
     .appName("FraudX") \
     .master("local[2]") \
-    .config("spark.driver.memory", "3g") \
-    .config("spark.sql.shuffle.partitions", "8") \
+    .config("spark.sql.shuffle.partitions", "4") \
     .config("spark.default.parallelism", "2") \
     .config("spark.sql.adaptive.enabled", "true") \
+    .config("spark.sql.adaptive.coalescePartitions.enabled", "true") \
+    .config("spark.sql.adaptive.skewJoin.enabled", "true") \
     .getOrCreate()
 
-spark.sparkContext.setLogLevel("WARN")
+spark.sparkContext.setLogLevel("ERROR")
 
 # 2. Data Loading
-import gdown
-import os
 file_id = "1nv8oDIJpH5BRRjF4VQmJUcQE6N3_xVqZ"
 url = f"https://drive.google.com/uc?id={file_id}"
 output = "data_transactions.csv"
+
 if not os.path.exists(output):
-    gdown.download(url, output, quiet=False)
+    downloaded_file = gdown.download(url, output, quiet=False)
+
+    if downloaded_file is None or not os.path.exists(output):
+        raise Exception("Dataset download failed. Check Google Drive link permissions.")
+
+if os.path.getsize(output) == 0:
+    raise Exception("Dataset file is empty.")
+
 df = spark.read.csv(
     output,
     header=True,
     inferSchema=True
 )
+
+print("Dataset Loaded Successfully")
+
 df.show(10)
 df.printSchema()
 
 # 3. Data Exploration
 print("Total Rows:", df.count())
 print("Total Columns:", len(df.columns))
+
 df.describe().show()
+
 print("Columns:", df.columns)
 
 # 4. Missing Values Analysis
-df.select([
-    sum(when(col(c).isNull(), 1).otherwise(0)).alias(c)
+missing_values = df.select([
+    sum(
+        when(col(c).isNull(), 1).otherwise(0)
+    ).alias(c)
     for c in df.columns
-]).show()
+])
+
+missing_values.show()
 
 # 5. Data Cleaning
 df = df.dropDuplicates()
+
 df = df.na.drop(subset=[
-    "step", "type", "amount",
-    "oldbalanceOrg", "newbalanceOrig",
-    "oldbalanceDest", "newbalanceDest",
+    "step",
+    "type",
+    "amount",
+    "oldbalanceOrg",
+    "newbalanceOrig",
+    "oldbalanceDest",
+    "newbalanceDest",
     "isFraud"
 ])
 
@@ -64,7 +89,7 @@ df.select(
     "nameOrig",
     "nameDest",
     "isFraud"
-).show(10)
+).show()
 
 # 7. Data Filtering
 fraud = df.filter(col("isFraud") == 1)
@@ -72,6 +97,7 @@ fraud = df.filter(col("isFraud") == 1)
 normal = df.filter(col("isFraud") == 0)
 
 print("Fraud Transactions:", fraud.count())
+
 print("Normal Transactions:", normal.count())
 
 # 8. Data Transformation
@@ -105,28 +131,36 @@ df.groupBy("type").agg(
 df.groupBy("type").agg(
     count("*").alias("Total_Transactions"),
     sum("isFraud").alias("Fraud_Count"),
-    round(avg("isFraud") * 100, 4).alias("Fraud_Percentage")
+    round(
+        avg("isFraud") * 100,
+        4
+    ).alias("Fraud_Percentage")
 ).show()
 
 # 11. Sorting
 df.orderBy(
     col("amount").desc()
-).show(10)
+).limit(10).show()
 
 # 12. Spark SQL
 df.createOrReplaceTempView("transactions")
+
 spark.sql("""
-SELECT type, COUNT(*) AS total
-FROM transactions
-GROUP BY type
-ORDER BY total DESC
+    SELECT
+        type,
+        COUNT(*) AS total
+    FROM transactions
+    GROUP BY type
+    ORDER BY total DESC
 """).show()
 
 spark.sql("""
-SELECT type, COUNT(*) AS fraud_count
-FROM transactions
-WHERE isFraud = 1
-GROUP BY type
+    SELECT
+        type,
+        COUNT(*) AS fraud_count
+    FROM transactions
+    WHERE isFraud = 1
+    GROUP BY type
 """).show()
 
 # 13. Feature Engineering
@@ -137,23 +171,27 @@ df = df.withColumn(
 
 df = df.withColumn(
     "origin_balance_error",
-    col("oldbalanceOrg") - col("amount") - col("newbalanceOrig")
+    col("oldbalanceOrg")
+    - col("amount")
+    - col("newbalanceOrig")
 )
 
 df = df.withColumn(
     "destination_difference",
     col("newbalanceDest") - col("oldbalanceDest")
 )
+
 df.show(10)
 
 # 14. Cache and Partition
-df.cache()
 print("Partitions:", df.rdd.getNumPartitions())
 
 # 15. Save Clean Data
-df.write.mode("overwrite").parquet(
-    "output/clean_transactions"
-)
+df.write \
+    .mode("overwrite") \
+    .parquet("output/clean_transactions")
+
 print("Spark Processing Completed")
 
+# 16. Stop Spark
 spark.stop()
