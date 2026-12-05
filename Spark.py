@@ -14,8 +14,15 @@ spark = SparkSession.builder \
 spark.sparkContext.setLogLevel("WARN")
 
 # 2. Data Loading
+import gdown
+import os
+file_id = "1nv8oDIJpH5BRRjF4VQmJUcQE6N3_xVqZ"
+url = f"https://drive.google.com/uc?id={file_id}"
+output = "data_transactions.csv"
+if not os.path.exists(output):
+    gdown.download(url, output, quiet=False)
 df = spark.read.csv(
-    "data_transactions.csv",
+    output,
     header=True,
     inferSchema=True
 )
