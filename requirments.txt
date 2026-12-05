@@ -1,6 +1,0 @@
-pyspark
-streamlit
-pandas
-plotly
-pyarrow
-scikit-learn
